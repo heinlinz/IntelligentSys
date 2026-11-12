@@ -44,10 +44,30 @@ Create and activate the virtual environment, then install the dependencies:
   source myenv/bin/activate
   pip install -r requirements.txt
 
-On this machine the environment already exists:
+On this machine (Linux) the environment already exists:
 
   myenv/bin/python --version
   myenv/bin/pip install -r requirements.txt
+
+Windows (PowerShell):
+
+  py -3.14 -m venv myenv
+  .\myenv\Scripts\Activate.ps1
+  pip install -r requirements.txt
+
+If PowerShell blocks the activation script, allow it for the current session:
+
+  Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+
+Windows (Command Prompt):
+
+  py -3.14 -m venv myenv
+  myenv\Scripts\activate.bat
+  pip install -r requirements.txt
+
+Use `py -3` instead of `py -3.14` if that is the Python version you have
+installed. The rest of this file shows Linux/macOS commands first and the
+Windows equivalent next to them.
 
 
 FIREBASE / FIRESTORE SETUP
@@ -61,14 +81,33 @@ FIREBASE / FIRESTORE SETUP
    in the project root.
 
    Alternatively, put the key anywhere and point to it with the
-   FIREBASE_CREDENTIALS environment variable:
+   FIREBASE_CREDENTIALS environment variable.
+
+   Linux/macOS:
 
      export FIREBASE_CREDENTIALS=/path/to/key.json
 
+   Windows PowerShell:
+
+     $env:FIREBASE_CREDENTIALS = "C:\path\to\key.json"
+
+   Windows Command Prompt:
+
+     set FIREBASE_CREDENTIALS=C:\path\to\key.json
+
 3. The key is already excluded by .gitignore. Never commit or share it.
-   Keep its permissions restricted:
+   Keep its permissions restricted.
+
+   Linux/macOS:
 
      chmod 600 key.json
+
+   Windows (Command Prompt):
+
+     icacls key.json /inheritance:r /grant:r "%USERNAME%:R"
+
+   You can also use File Explorer -> Properties -> Security to allow only
+   your account to read the file.
 
 Firestore layout:
 
@@ -82,26 +121,90 @@ Firestore layout:
     value: number                last used numeric scenario id
 
 
+WINDOWS QUICK START
+-------------------
+Open PowerShell in the project folder (the folder containing main.py), then:
+
+  py -3.14 -m venv myenv
+  .\myenv\Scripts\Activate.ps1
+  pip install -r requirements.txt
+
+Start the API:
+
+  .\myenv\Scripts\python.exe main.py
+
+Open a second PowerShell window in the same folder and start the dashboard:
+
+  .\myenv\Scripts\streamlit.exe run dashboard.py
+
+Then open:
+
+  API:       http://localhost:5000/renewal_rates
+  Dashboard: http://localhost:8501
+
+If PowerShell refuses to run the activation script, run this once in the
+current window and try again:
+
+  Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+
+If `py -3.14` is not available, use `py -3` or the full path to your Python
+executable. On Windows the virtual environment lives in `myenv\Scripts\`, not
+`myenv/bin/`.
+
+
 RUNNING THE PROJECT
 -------------------
-Start the API (terminal 1):
+Linux/macOS - start the API (terminal 1):
 
   cd /home/niehlz/Projects/IntelligentSystem
   myenv/bin/python main.py
 
+Windows PowerShell - start the API (terminal 1):
+
+  cd C:\path\to\IntelligentSystem
+  .\myenv\Scripts\python.exe main.py
+
+Windows Command Prompt - start the API (terminal 1):
+
+  cd C:\path\to\IntelligentSystem
+  myenv\Scripts\python.exe main.py
+
   API: http://localhost:5000
 
-Start the dashboard (terminal 2):
+Linux/macOS - start the dashboard (terminal 2):
 
   cd /home/niehlz/Projects/IntelligentSystem
   myenv/bin/streamlit run dashboard.py
 
+Windows PowerShell - start the dashboard (terminal 2):
+
+  cd C:\path\to\IntelligentSystem
+  .\myenv\Scripts\streamlit.exe run dashboard.py
+
+Windows Command Prompt - start the dashboard (terminal 2):
+
+  cd C:\path\to\IntelligentSystem
+  myenv\Scripts\streamlit.exe run dashboard.py
+
   Dashboard: http://localhost:8501
+
+You can also use `.\myenv\Scripts\python.exe -m streamlit run dashboard.py` on
+Windows if the `streamlit.exe` command is not found.
 
 The dashboard's "Saved scenarios" tab reads data through the Flask API, so the
 API must be running for that tab. To use a different API address:
 
-  export RENEWAL_API_URL=http://your-host:5000
+  Linux/macOS:
+
+    export RENEWAL_API_URL=http://your-host:5000
+
+  Windows PowerShell:
+
+    $env:RENEWAL_API_URL = "http://your-host:5000"
+
+  Windows Command Prompt:
+
+    set RENEWAL_API_URL=http://your-host:5000
 
 
 API REFERENCE
@@ -127,6 +230,26 @@ JSON example:
   curl -X POST http://localhost:5000/renewal_rates \
     -H "Content-Type: application/json" \
     -d '{"X1": 0.5, "X2": 0.7, "X3": 0.1, "X4": 0.6, "X5": 0.8}'
+
+Windows curl notes:
+
+  Windows 10/11 includes curl.exe. Use `curl.exe` in PowerShell, because
+  older PowerShell versions alias `curl` to Invoke-WebRequest.
+
+  PowerShell, form data:
+
+    curl.exe -X POST http://localhost:5000/renewal_rates -d "X1=0.5" -d "X2=0.7" -d "X3=0.1" -d "X4=0.6" -d "X5=0.8"
+
+  PowerShell, JSON (single quotes):
+
+    curl.exe -X POST http://localhost:5000/renewal_rates -H "Content-Type: application/json" -d '{"X1": 0.5, "X2": 0.7, "X3": 0.1, "X4": 0.6, "X5": 0.8}'
+
+  Command Prompt, JSON (escaped double quotes):
+
+    curl.exe -X POST http://localhost:5000/renewal_rates -H "Content-Type: application/json" -d "{\"X1\": 0.5, \"X2\": 0.7, \"X3\": 0.1, \"X4\": 0.6, \"X5\": 0.8}"
+
+  In Command Prompt, use ^ at the end of a line to continue a long command.
+  On Windows, use curl.exe instead of curl in the other examples too.
 
 Example response (HTTP 201):
 
@@ -248,9 +371,17 @@ dashboard reproduces the worked example:
 
 DASHBOARD
 ---------
-Run with:
+Run on Linux/macOS:
 
   myenv/bin/streamlit run dashboard.py
+
+Run on Windows PowerShell:
+
+  .\myenv\Scripts\streamlit.exe run dashboard.py
+
+Run on Windows Command Prompt:
+
+  myenv\Scripts\streamlit.exe run dashboard.py
 
 Tabs:
 
@@ -276,8 +407,30 @@ Permission denied / 403 from Firestore
   has access to it.
 
 Dashboard's Saved scenarios tab cannot reach the API
-  Start the Flask API with: myenv/bin/python main.py
-  Or set RENEWAL_API_URL to the correct address before starting Streamlit.
+  Start the Flask API.
+
+  Linux/macOS:
+
+    myenv/bin/python main.py
+
+  Windows PowerShell:
+
+    .\myenv\Scripts\python.exe main.py
+
+  Or set RENEWAL_API_URL to the correct address before starting Streamlit
+  (see the Windows and Linux examples in the RUNNING THE PROJECT section).
+
+PowerShell says "running scripts is disabled on this system"
+  Activate the environment for the current window only:
+
+    Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+    .\myenv\Scripts\Activate.ps1
+
+"streamlit is not recognized" on Windows
+  Use the full path, or run it through Python:
+
+    .\myenv\Scripts\streamlit.exe run dashboard.py
+    .\myenv\Scripts\python.exe -m streamlit run dashboard.py
 
 POST returns 415
   This was a Flask 3.1 / Flask-RESTful reqparse incompatibility. The API now
@@ -286,8 +439,19 @@ POST returns 415
   main.py.
 
 Dashboard starts but shows an import error
-  Install the dependencies into the same environment:
+  Install the dependencies into the same environment.
+
+  Linux/macOS:
+
     myenv/bin/pip install -r requirements.txt
+
+  Windows PowerShell:
+
+    .\myenv\Scripts\pip.exe install -r requirements.txt
+
+  Windows Command Prompt:
+
+    myenv\Scripts\pip.exe install -r requirements.txt
 
 
 SECURITY NOTES
