@@ -5,6 +5,8 @@ import pandas as pd
 import requests
 import streamlit as st
 
+from model import DEFAULT_PARAMS as D, simulate
+
 
 st.set_page_config(
     page_title="Season Ticket Renewal Dashboard",
@@ -13,6 +15,7 @@ st.set_page_config(
 )
 
 API_URL = os.environ.get("RENEWAL_API_URL", "http://localhost:5000")
+API_KEY = os.environ.get("RENEWAL_API_KEY", "")
 
 # Definitions and effects come from Variable_Definitions.docx.
 INPUT_VARIABLES = [
@@ -125,33 +128,6 @@ def arrow():
         "<div style='text-align:center; font-size:1.5rem; color:#9ca3af;'>↓</div>",
         unsafe_allow_html=True,
     )
-
-
-def simulate(x1, x2, x3, x4, x5, alpha, alpha2, w3, w4, eta, dt, o0, steps):
-    """Run the model exactly as described on the Numerical sheet."""
-    h1 = (alpha * x2 + (1 - alpha) * x1) * (1 - x3)
-    h2 = (alpha2 * x4 + (1 - alpha2) * x5) * (1 - x3)
-    h3 = (1 - h1) * (1 - h2)
-    h4 = (1 - h1) * (1 - h2)
-    aggregated = w3 * (1 - h3) + w4 * (1 - h4)
-
-    trajectory = np.zeros(steps + 1)
-    trajectory[0] = o0
-    for t in range(1, steps + 1):
-        trajectory[t] = (
-            trajectory[t - 1]
-            + eta * (aggregated - trajectory[t - 1]) * dt
-        )
-
-    return {
-        "h1": float(h1),
-        "h2": float(h2),
-        "h3": float(h3),
-        "h4": float(h4),
-        "aggregated": float(aggregated),
-        "trajectory": trajectory,
-        "final": float(trajectory[-1]),
-    }
 
 
 with st.sidebar:
@@ -315,25 +291,25 @@ with simulator_tab:
 
         with st.expander("Model parameters (assumptions)"):
             alpha = st.slider(
-                "α · team performance weight in h1", 0.0, 1.0, 0.4, 0.05
+                "α · team performance weight in h1", 0.0, 1.0, D["alpha"], 0.05
             )
             alpha2 = st.slider(
-                "α₂ · package benefit weight in h2", 0.0, 1.0, 0.6, 0.05
+                "α₂ · package benefit weight in h2", 0.0, 1.0, D["alpha2"], 0.05
             )
             w3 = st.slider(
-                "w3 · weight of (1 − peer pressure)", 0.0, 1.0, 0.4, 0.05
+                "w3 · weight of (1 − peer pressure)", 0.0, 1.0, D["w3"], 0.05
             )
             w4 = st.slider(
-                "w4 · weight of (1 − turnover)", 0.0, 1.0, 0.6, 0.05
+                "w4 · weight of (1 − turnover)", 0.0, 1.0, D["w4"], 0.05
             )
             eta = st.slider(
-                "η · adaptation rate", 0.0, 1.0, 0.5, 0.05
+                "η · adaptation rate", 0.0, 1.0, D["eta"], 0.05
             )
-            dt = st.slider("Δt · time step", 0.1, 2.0, 1.0, 0.1)
+            dt = st.slider("Δt · time step", 0.1, 2.0, D["dt"], 0.1)
             o0 = st.slider(
-                "O(0) · starting renewal rate", 0.0, 1.0, 0.5, 0.01
+                "O(0) · starting renewal rate", 0.0, 1.0, D["o0"], 0.01
             )
-            steps = st.slider("Time steps", 5, 100, 20, 1)
+            steps = st.slider("Time steps", 5, 100, D["steps"], 1)
 
     outcome = simulate(
         x1, x2, x3, x4, x5,
@@ -434,9 +410,11 @@ with saved_tab:
         "Firestore, read through the Flask API."
     )
     st.caption(
-        "The simulator uses the Excel defaults (η = 0.5, Δt = 1, O(0) = 0.5). "
-        "Saved scenarios were calculated by the API with its own defaults, so "
-        "their renewal rates can differ from the simulator's."
+        "The API and the simulator share the same model and defaults "
+        "(η = 0.5, Δt = 1, O(0) = 0.5, 20 steps). Each new scenario stores the "
+        "parameters it used. Scenarios saved before this change have no stored "
+        "parameters and were computed with older timing (η = 0.03, Δt = 0.02, "
+        "O(0) = 0.1, 800 steps), so their renewal rates are lower."
     )
 
     api_url = st.text_input("API base URL", value=API_URL)
@@ -444,7 +422,9 @@ with saved_tab:
     if st.button("Load saved scenarios", type="primary"):
         try:
             response = requests.get(
-                f"{api_url.rstrip('/')}/renewal_rates", timeout=5
+                f"{api_url.rstrip('/')}/renewal_rates",
+                headers={"X-API-Key": API_KEY} if API_KEY else {},
+                timeout=5,
             )
             response.raise_for_status()
             st.session_state["saved_scenarios"] = response.json()

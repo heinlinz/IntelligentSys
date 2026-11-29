@@ -1,0 +1,157 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1340 790" width="1340" height="790"
+     font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>Season ticket renewal model - conceptual diagram</title>
+  <defs>
+    <marker id="pos" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#374151"/>
+    </marker>
+    <marker id="neg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#dc2626"/>
+    </marker>
+    <marker id="loop" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#18864b"/>
+    </marker>
+    <style>
+      .panel { fill: #f9fafb; stroke: #e5e7eb; }
+      .layer { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; fill: #6b7280; text-anchor: middle; }
+      .sym   { font-size: 20px; font-weight: 700; fill: #111827; }
+      .name  { font-size: 16px; font-weight: 600; fill: #1f2937; }
+      .desc  { font-size: 12px; fill: #4b5563; }
+      .in    { fill: #e8f1ff; stroke: #2f6fdb; stroke-width: 1.5; }
+      .hid   { fill: #fff4e5; stroke: #d97706; stroke-width: 1.5; }
+      .out   { fill: #e9f8ef; stroke: #18864b; stroke-width: 2; }
+      .epos  { stroke: #374151; stroke-width: 2; fill: none; marker-end: url(#pos); }
+      .eneg  { stroke: #dc2626; stroke-width: 2; fill: none; stroke-dasharray: 7 4; marker-end: url(#neg); }
+      .tag   { fill: #ffffff; stroke: #d1d5db; }
+      .tagp  { font-size: 12px; font-weight: 600; fill: #374151; text-anchor: middle; }
+      .tagn  { font-size: 12px; font-weight: 600; fill: #dc2626; text-anchor: middle; }
+      .eq    { font-size: 14px; fill: #111827; font-family: 'JetBrains Mono', Consolas, 'DejaVu Sans Mono', monospace; }
+      .note  { font-size: 12px; fill: #6b7280; font-style: italic; text-anchor: middle; }
+    </style>
+  </defs>
+
+  <rect width="1340" height="790" fill="#ffffff"/>
+
+  <!-- Title and legend -->
+  <text x="40" y="42" font-size="24" font-weight="700" fill="#111827">Season Ticket Renewal Model</text>
+  <text x="40" y="66" font-size="14" fill="#4b5563">Conceptual diagram · all variables on a 0–1 scale · weights are assumptions, the research supports only the direction of each link</text>
+  <line x1="1010" y1="36" x2="1060" y2="36" class="epos"/>
+  <text x="1070" y="40" font-size="13" fill="#374151">raises the next node (+)</text>
+  <line x1="1010" y1="60" x2="1060" y2="60" class="eneg"/>
+  <text x="1070" y="64" font-size="13" fill="#dc2626">lowers the next node (−)</text>
+
+  <!-- Layer panels -->
+  <rect x="25" y="92" width="260" height="498" rx="14" class="panel"/>
+  <rect x="405" y="92" width="260" height="498" rx="14" class="panel"/>
+  <rect x="785" y="92" width="250" height="498" rx="14" class="panel"/>
+  <rect x="1075" y="92" width="240" height="498" rx="14" class="panel"/>
+  <text x="155" y="116" class="layer">INPUTS</text>
+  <text x="535" y="116" class="layer">HIDDEN LAYER 1</text>
+  <text x="910" y="116" class="layer">HIDDEN LAYER 2</text>
+  <text x="1195" y="116" class="layer">OUTPUT</text>
+
+  <!-- Edges: inputs to hidden layer 1 -->
+  <line x1="270" y1="175" x2="418" y2="250" class="epos"/>
+  <line x1="270" y1="265" x2="418" y2="265" class="epos"/>
+  <line x1="270" y1="355" x2="418" y2="280" class="eneg"/>
+  <line x1="270" y1="355" x2="418" y2="430" class="eneg"/>
+  <line x1="270" y1="445" x2="418" y2="445" class="epos"/>
+  <line x1="270" y1="535" x2="418" y2="460" class="epos"/>
+
+  <!-- Edges: hidden layer 1 to hidden layer 2 -->
+  <line x1="650" y1="265" x2="798" y2="265" class="eneg"/>
+  <line x1="650" y1="275" x2="798" y2="435" class="eneg"/>
+  <line x1="650" y1="435" x2="798" y2="275" class="eneg"/>
+  <line x1="650" y1="445" x2="798" y2="445" class="eneg"/>
+
+  <!-- Edges: hidden layer 2 to output -->
+  <line x1="1020" y1="265" x2="1088" y2="333" class="eneg"/>
+  <line x1="1020" y1="445" x2="1088" y2="377" class="eneg"/>
+
+  <!-- Edge labels -->
+  <rect x="314" y="202" width="60" height="20" rx="10" class="tag"/><text x="344" y="216" class="tagp">+ (1−α)</text>
+  <rect x="322" y="255" width="44" height="20" rx="10" class="tag"/><text x="344" y="269" class="tagp">+ α</text>
+  <rect x="312" y="307" width="64" height="20" rx="10" class="tag"/><text x="344" y="321" class="tagn">− (1−X3)</text>
+  <rect x="312" y="382" width="64" height="20" rx="10" class="tag"/><text x="344" y="396" class="tagn">− (1−X3)</text>
+  <rect x="322" y="435" width="44" height="20" rx="10" class="tag"/><text x="344" y="449" class="tagp">+ α₂</text>
+  <rect x="312" y="487" width="64" height="20" rx="10" class="tag"/><text x="344" y="501" class="tagp">+ (1−α₂)</text>
+
+  <rect x="712" y="255" width="24" height="20" rx="10" class="tag"/><text x="724" y="269" class="tagn">−</text>
+  <rect x="682" y="313" width="24" height="20" rx="10" class="tag"/><text x="694" y="327" class="tagn">−</text>
+  <rect x="682" y="377" width="24" height="20" rx="10" class="tag"/><text x="694" y="391" class="tagn">−</text>
+  <rect x="712" y="435" width="24" height="20" rx="10" class="tag"/><text x="724" y="449" class="tagn">−</text>
+
+  <rect x="1030" y="290" width="48" height="20" rx="10" class="tag"/><text x="1054" y="304" class="tagn">− w₃</text>
+  <rect x="1030" y="400" width="48" height="20" rx="10" class="tag"/><text x="1054" y="414" class="tagn">− w₄</text>
+
+  <!-- Input nodes -->
+  <rect x="40" y="140" width="230" height="70" rx="12" class="in"/>
+  <text x="58" y="170" class="sym">X1</text><text x="98" y="170" class="name">Seat quality</text>
+  <text x="58" y="194" class="desc">comfort, view, location</text>
+
+  <rect x="40" y="230" width="230" height="70" rx="12" class="in"/>
+  <text x="58" y="260" class="sym">X2</text><text x="98" y="260" class="name">Team performance</text>
+  <text x="58" y="284" class="desc">recent on-field success</text>
+
+  <rect x="40" y="320" width="230" height="70" rx="12" class="in"/>
+  <text x="58" y="350" class="sym">X3</text><text x="98" y="350" class="name">Expensive price</text>
+  <text x="58" y="374" class="desc">price burden · higher is worse</text>
+
+  <rect x="40" y="410" width="230" height="70" rx="12" class="in"/>
+  <text x="58" y="440" class="sym">X4</text><text x="98" y="440" class="name">Package benefit</text>
+  <text x="58" y="464" class="desc">perks, discounts, priority</text>
+
+  <rect x="40" y="500" width="230" height="70" rx="12" class="in"/>
+  <text x="58" y="530" class="sym">X5</text><text x="98" y="530" class="name">Stadium access</text>
+  <text x="58" y="554" class="desc">ease of getting to the stadium</text>
+
+  <!-- Hidden layer 1 -->
+  <rect x="420" y="220" width="230" height="90" rx="12" class="hid"/>
+  <text x="438" y="252" class="sym">h1</text><text x="472" y="252" class="name">Satisfaction</text>
+  <text x="438" y="276" class="desc">overall view of the ticket</text>
+  <text x="438" y="294" class="desc">experience</text>
+
+  <rect x="420" y="400" width="230" height="90" rx="12" class="hid"/>
+  <text x="438" y="432" class="sym">h2</text><text x="472" y="432" class="name">Switching cost</text>
+  <text x="438" y="456" class="desc">how locked-in the holder feels</text>
+  <text x="438" y="474" class="desc">after buying</text>
+
+  <!-- Hidden layer 2 -->
+  <rect x="800" y="220" width="220" height="90" rx="12" class="hid"/>
+  <text x="818" y="252" class="sym">h3</text><text x="852" y="252" class="name">Peer pressure</text>
+  <text x="818" y="276" class="desc">outside pressure to leave</text>
+
+  <rect x="800" y="400" width="220" height="90" rx="12" class="hid"/>
+  <text x="818" y="432" class="sym">h4</text><text x="852" y="432" class="name">Turnover</text>
+  <text x="818" y="456" class="desc">tendency to leave (churn)</text>
+
+  <text x="910" y="528" class="note">h3 and h4 currently share one formula;</text>
+  <text x="910" y="545" class="note">distinct drivers are an open modelling decision</text>
+
+  <!-- Output -->
+  <path d="M1150,305 C1150,245 1240,245 1240,303" stroke="#18864b" stroke-width="2" fill="none" marker-end="url(#loop)"/>
+  <text x="1195" y="214" font-size="12" fill="#18864b" text-anchor="middle">each time step, O moves</text>
+  <text x="1195" y="230" font-size="12" fill="#18864b" text-anchor="middle">toward the aggregated impact</text>
+
+  <rect x="1090" y="305" width="210" height="100" rx="14" class="out"/>
+  <text x="1110" y="340" class="sym">O</text><text x="1136" y="340" class="name">Renewal rate</text>
+  <text x="1110" y="364" class="desc">likelihood the holder renews</text>
+  <text x="1110" y="384" class="desc">0 = leaves · 1 = renews</text>
+
+  <!-- Equations -->
+  <rect x="25" y="610" width="1290" height="160" rx="14" fill="#f3f4f6" stroke="#e5e7eb"/>
+  <text x="45" y="638" class="layer" style="text-anchor:start">EQUATIONS</text>
+  <text x="45" y="670" class="eq">h1 = (α·X2 + (1−α)·X1)·(1−X3)</text>
+  <text x="45" y="698" class="eq">h2 = (α₂·X4 + (1−α₂)·X5)·(1−X3)</text>
+  <text x="45" y="726" class="eq">h3 = h4 = (1−h1)·(1−h2)</text>
+
+  <text x="470" y="670" class="eq">impact = w₃·(1−h3) + w₄·(1−h4)</text>
+  <text x="470" y="698" class="eq">O(t+1) = O(t) + η·(impact − O(t))·Δt</text>
+  <text x="470" y="726" class="desc">(1 − value) flips a negative factor, e.g. a high price lowers h1 and h2</text>
+
+  <text x="960" y="638" class="layer" style="text-anchor:start">DEFAULTS (model.py)</text>
+  <text x="960" y="670" class="eq">α = 0.4</text><text x="1130" y="670" class="eq">α₂ = 0.6</text>
+  <text x="960" y="698" class="eq">w₃ = 0.4</text><text x="1130" y="698" class="eq">w₄ = 0.6</text>
+  <text x="960" y="726" class="eq">η = 0.5</text><text x="1130" y="726" class="eq">Δt = 1</text>
+  <text x="960" y="754" class="eq">O(0) = 0.5 · 20 steps</text>
+</svg>

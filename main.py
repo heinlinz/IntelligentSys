@@ -1,189 +1,257 @@
+import hmac
+import ipaddress
 import os
+import sys
 
-import numpy as np
 from flask import Flask, request
 from flask_restful import Api, Resource, abort
 
-import firebase_admin
-from firebase_admin import credentials, firestore
+import model
 
-
-app = Flask(__name__)
-api = Api(app)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-CREDENTIALS_PATH = os.environ.get(
-    'FIREBASE_CREDENTIALS',
-    os.path.join(BASE_DIR, 'key.json'),
-)
 RENEWAL_RATES_COLLECTION = 'renewal_rates'
+API_KEY_HEADER = 'X-API-Key'
+
+# Allowed range for each optional model parameter in a POST body.
+PARAM_RANGES = {
+    'alpha': (0.0, 1.0),
+    'alpha2': (0.0, 1.0),
+    'w3': (0.0, 1.0),
+    'w4': (0.0, 1.0),
+    'eta': (0.0, 1.0),
+    'dt': (0.01, 2.0),
+    'o0': (0.0, 1.0),
+    'steps': (1, 10000),
+}
 
 
-def init_firestore():
-    """Initialize the Firebase Admin SDK once and return a Firestore client."""
-    if not os.path.exists(CREDENTIALS_PATH):
-        raise RuntimeError(
-            "Firebase service account key not found at {}. Put your JSON key "
-            "there, or set FIREBASE_CREDENTIALS to its path.".format(
-                CREDENTIALS_PATH
-            )
+class FirestoreStore:
+    """Stores scenarios in Cloud Firestore.
+
+    The connection is opened on first use, so importing this module (for
+    example from the tests) does not need a service account key.
+    """
+
+    def __init__(self, credentials_path=None):
+        self.credentials_path = credentials_path or os.environ.get(
+            'FIREBASE_CREDENTIALS', os.path.join(BASE_DIR, 'key.json')
         )
+        self._db = None
 
-    if not firebase_admin._apps:
-        cred = credentials.Certificate(CREDENTIALS_PATH)
-        firebase_admin.initialize_app(cred)
+    @property
+    def db(self):
+        if self._db is None:
+            import firebase_admin
+            from firebase_admin import credentials, firestore
 
-    return firestore.client()
+            if not os.path.exists(self.credentials_path):
+                raise RuntimeError(
+                    "Firebase service account key not found at {}. Put your "
+                    "JSON key there, or set FIREBASE_CREDENTIALS to its "
+                    "path.".format(self.credentials_path)
+                )
+            if not firebase_admin._apps:
+                cred = credentials.Certificate(self.credentials_path)
+                firebase_admin.initialize_app(cred)
+            self._db = firestore.client()
+        return self._db
 
+    @property
+    def _collection(self):
+        return self.db.collection(RENEWAL_RATES_COLLECTION)
 
-db = init_firestore()
-renewal_rates_ref = db.collection(RENEWAL_RATES_COLLECTION)
-counter_ref = db.collection('meta').document('renewal_rate_counter')
+    def list(self):
+        return {doc.id: doc.to_dict() for doc in self._collection.stream()}
 
+    def get(self, scenario_id):
+        snapshot = self._collection.document(scenario_id).get()
+        return snapshot.to_dict() if snapshot.exists else None
 
-def get_renewal_rate(renewal_rate_id):
-    snapshot = renewal_rates_ref.document(renewal_rate_id).get()
-    return snapshot.to_dict() if snapshot.exists else None
+    def create(self, data):
+        """Save `data` under the next renewal_rateN id and return the id."""
+        from firebase_admin import firestore
 
+        counter_ref = self.db.collection('meta').document('renewal_rate_counter')
 
-def get_renewal_rate_or_404(renewal_rate_id):
-    renewal_rate = get_renewal_rate(renewal_rate_id)
-    if renewal_rate is None:
-        abort(404, message="Renewal rate {} doesn't exist".format(renewal_rate_id))
-    return renewal_rate
+        @firestore.transactional
+        def reserve(transaction):
+            snapshot = counter_ref.get(transaction=transaction)
+            last_id = snapshot.to_dict().get('value', 0) if snapshot.exists else 0
+            transaction.set(counter_ref, {'value': last_id + 1})
+            return 'renewal_rate{}'.format(last_id + 1)
 
+        scenario_id = reserve(self.db.transaction())
+        self._collection.document(scenario_id).set(data)
+        return scenario_id
 
-@firestore.transactional
-def next_renewal_rate_id(transaction):
-    """Reserve the next renewal_rateN id atomically."""
-    snapshot = counter_ref.get(transaction=transaction)
-    last_id = snapshot.to_dict().get('value', 0) if snapshot.exists else 0
-    transaction.set(counter_ref, {'value': last_id + 1})
-    return 'renewal_rate{}'.format(last_id + 1)
+    def update(self, scenario_id, fields):
+        # merge=True keeps the stored inputs/intermediates intact
+        self._collection.document(scenario_id).set(fields, merge=True)
+
+    def delete(self, scenario_id):
+        self._collection.document(scenario_id).delete()
 
 
 def request_data():
-    """Read a JSON or form-encoded request body."""
+    """Read a JSON or form-encoded request body as a dict."""
     if request.is_json:
-        return request.get_json()
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            abort(400, message='Request body must be a JSON object')
+        return data
     return request.form
 
 
-# RenewalRate
-# shows a single renewal rate item and lets you update or delete it
+def parse_number(data, name, low, high, errors, integer=False):
+    raw = data.get(name)
+    try:
+        value = int(raw) if integer else float(raw)
+    except (TypeError, ValueError):
+        kind = 'an integer' if integer else 'a number'
+        errors[name] = '{} must be {}'.format(name, kind)
+        return None
+    if not low <= value <= high:
+        errors[name] = '{} must be between {} and {}'.format(name, low, high)
+        return None
+    return value
+
+
 class RenewalRate(Resource):
+    """A single scenario: read, update the renewal_rate, or delete."""
+
+    def __init__(self, store):
+        self.store = store
+
+    def _get_or_404(self, scenario_id):
+        scenario = self.store.get(scenario_id)
+        if scenario is None:
+            abort(404, message="Renewal rate {} doesn't exist".format(scenario_id))
+        return scenario
+
     def get(self, renewal_rate_id):
-        return get_renewal_rate_or_404(renewal_rate_id)
+        return self._get_or_404(renewal_rate_id)
 
     def delete(self, renewal_rate_id):
-        get_renewal_rate_or_404(renewal_rate_id)
-        renewal_rates_ref.document(renewal_rate_id).delete()
+        self._get_or_404(renewal_rate_id)
+        self.store.delete(renewal_rate_id)
         return '', 204
 
     def put(self, renewal_rate_id):
-        data = request_data()
-        renewal_rate = {'renewal_rate': data.get('renewal_rate')}
-        # merge=True keeps the stored inputs/intermediates intact
-        renewal_rates_ref.document(renewal_rate_id).set(renewal_rate, merge=True)
-        return renewal_rate, 201
+        scenario = self._get_or_404(renewal_rate_id)
+        errors = {}
+        value = parse_number(request_data(), 'renewal_rate', 0.0, 1.0, errors)
+        if errors:
+            abort(400, message=errors)
+        self.store.update(renewal_rate_id, {'renewal_rate': value})
+        scenario['renewal_rate'] = value
+        return scenario, 200
 
 
-# RenewalRateList
-# shows a list of all renewal rates, and lets you POST to compute a new one
 class RenewalRateList(Resource):
+    """All scenarios: list them, or POST inputs to compute a new one."""
+
+    def __init__(self, store):
+        self.store = store
+
     def get(self):
-        return {
-            doc.id: doc.to_dict()
-            for doc in renewal_rates_ref.stream()
-        }
+        return self.store.list()
 
     def post(self):
         data = request_data()
-        values = {}
         errors = {}
 
-        for name in ['X1', 'X2', 'X3', 'X4', 'X5']:
-            raw = data.get(name)
-            if raw is None:
+        inputs = {}
+        for name in model.INPUT_NAMES:
+            if data.get(name) is None:
                 errors[name] = '{} is required'.format(name)
                 continue
-            try:
-                values[name] = float(raw)
-            except (TypeError, ValueError):
-                errors[name] = '{} must be a float value'.format(name)
+            inputs[name] = parse_number(data, name, 0.0, 1.0, errors)
+
+        # Optional parameter overrides; anything not given uses the defaults.
+        params = dict(model.DEFAULT_PARAMS)
+        for name, (low, high) in PARAM_RANGES.items():
+            if data.get(name) is not None:
+                params[name] = parse_number(
+                    data, name, low, high, errors, integer=(name == 'steps')
+                )
 
         if errors:
             abort(400, message=errors)
 
-        # Generate a new renewal_rate_id
-        renewal_rate_id = next_renewal_rate_id(db.transaction())
-
-        # Model parameters
-        dt = 0.02
-        n_steps = 800
-        eta = 0.03
-        alpha = 0.4
-        alpha2 = 0.6
-        w3 = 0.4
-        w4 = 0.6
-
-        X1, X2, X3, X4, X5 = (
-            values['X1'],
-            values['X2'],
-            values['X3'],
-            values['X4'],
-            values['X5']
+        outcome = model.simulate(
+            *(inputs[name] for name in model.INPUT_NAMES), **params
         )
 
-        # Inputs are constant over time, so h and s are constant too
-        h1 = (alpha * X2 + (1 - alpha) * X1) * (1 - X3)
-        h2 = (alpha2 * X4 + (1 - alpha2) * X5) * (1 - X3)
-        h3 = (1 - h1) * (1 - h2)
-        h4 = (1 - h1) * (1 - h2)
-        s = w3 * (1 - h3) + w4 * (1 - h4)
-
-        # Renewal rate over time
-        O = np.zeros(n_steps)
-        O[0] = 0.1
-
-        for t in range(1, n_steps):
-            O[t] = O[t-1] + eta * (s - O[t-1]) * dt
-
-        # Build the full result: inputs, intermediate values, and final rate.
         # X1..X5 are stored both at the top level and nested under 'inputs'.
         result = {
-            'X1': X1,
-            'X2': X2,
-            'X3': X3,
-            'X4': X4,
-            'X5': X5,
-            'inputs': {
-                'X1': X1,
-                'X2': X2,
-                'X3': X3,
-                'X4': X4,
-                'X5': X5
-            },
+            **inputs,
+            'inputs': dict(inputs),
+            'parameters': params,
             'intermediates': {
-                'h1': float(h1),
-                'h2': float(h2),
-                'h3': float(h3),
-                'h4': float(h4),
-                's': float(s)
+                'h1': outcome['h1'],
+                'h2': outcome['h2'],
+                'h3': outcome['h3'],
+                'h4': outcome['h4'],
+                's': outcome['aggregated'],
             },
-            'renewal_rate': float(O[-1])
+            'renewal_rate': outcome['final'],
         }
 
-        # Persist it so GET /renewal_rates/<id> returns the same data
-        renewal_rates_ref.document(renewal_rate_id).set(result)
-
-        # Return the new renewal rate with its inputs
-        return {renewal_rate_id: result}, 201
+        scenario_id = self.store.create(result)
+        return {scenario_id: result}, 201
 
 
-api.add_resource(RenewalRateList, '/renewal_rates')
-api.add_resource(RenewalRate, '/renewal_rates/<renewal_rate_id>')
+def create_app(store=None, api_key=None):
+    """Build the Flask app.
+
+    store:   storage backend (defaults to Firestore).
+    api_key: if set, every request must send it in the X-API-Key header.
+             Defaults to the RENEWAL_API_KEY environment variable.
+    """
+    if store is None:
+        store = FirestoreStore()
+    if api_key is None:
+        api_key = os.environ.get('RENEWAL_API_KEY') or None
+
+    app = Flask(__name__)
+    app.config['API_KEY'] = api_key
+
+    if api_key:
+        @app.before_request
+        def require_api_key():
+            sent = request.headers.get(API_KEY_HEADER, '')
+            if not hmac.compare_digest(sent.encode(), api_key.encode()):
+                return {'message': 'Missing or invalid {} header'.format(
+                    API_KEY_HEADER)}, 401
+
+    api = Api(app)
+    kwargs = {'store': store}
+    api.add_resource(RenewalRateList, '/renewal_rates',
+                     resource_class_kwargs=kwargs)
+    api.add_resource(RenewalRate, '/renewal_rates/<renewal_rate_id>',
+                     resource_class_kwargs=kwargs)
+    return app
+
+
+def is_loopback(host):
+    if host == 'localhost':
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5000)
+    host = os.environ.get('API_HOST', '127.0.0.1')
+    port = int(os.environ.get('API_PORT', '5000'))
+    app = create_app()
+
+    if not is_loopback(host) and not app.config['API_KEY']:
+        sys.exit(
+            "Refusing to listen on {} without authentication. Set "
+            "RENEWAL_API_KEY, or use API_HOST=127.0.0.1.".format(host)
+        )
+
+    app.run(host=host, port=port)

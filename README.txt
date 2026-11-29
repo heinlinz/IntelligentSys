@@ -25,9 +25,14 @@ direction and relative importance of the links only.
 
 PROJECT FILES
 -------------
+model.py                                 The model equations and default
+                                         parameters (shared by API + dashboard)
 main.py                                  Flask API + Firestore persistence
 dashboard.py                             Streamlit dashboard
+tests/                                   pytest tests (no Firebase key needed)
+docs/model_diagram.svg / .png            Conceptual diagram of the model
 requirements.txt                         Python dependencies
+requirements-dev.txt                     Test dependencies (pytest)
 Renewal_Model_Conceptual_Numerical.xlsx  Model concept, equations, sample values
 Variable_Definitions.docx                Plain-language variable definitions
 key.json                                 Firebase service account key (NOT in git)
@@ -114,6 +119,8 @@ Firestore layout:
   renewal_rates/{renewal_rateN}
     X1, X2, X3, X4, X5           top-level copies of the inputs
     inputs: {X1..X5}             nested copies of the inputs
+    parameters: {alpha, alpha2, w3, w4, eta, dt, o0, steps}
+                                 the model parameters used for this scenario
     intermediates: {h1..h4, s}   hidden node values
     renewal_rate: number         final O value
 
@@ -171,6 +178,29 @@ Windows Command Prompt - start the API (terminal 1):
 
   API: http://localhost:5000
 
+By default the API listens only on this machine (127.0.0.1). Optional
+environment variables:
+
+  API_HOST          Address to listen on (default 127.0.0.1)
+  API_PORT          Port (default 5000)
+  RENEWAL_API_KEY   If set, every request must send it in the X-API-Key
+                    header. The dashboard reads the same variable and sends
+                    it for you.
+
+The API refuses to start on a non-local address (for example
+API_HOST=0.0.0.0) unless RENEWAL_API_KEY is set.
+
+Linux/macOS:
+
+  export RENEWAL_API_KEY=choose-a-long-random-value
+  API_HOST=0.0.0.0 myenv/bin/python main.py
+
+Windows PowerShell:
+
+  $env:RENEWAL_API_KEY = "choose-a-long-random-value"
+  $env:API_HOST = "0.0.0.0"
+  .\myenv\Scripts\python.exe main.py
+
 Linux/macOS - start the dashboard (terminal 2):
 
   cd /home/niehlz/Projects/IntelligentSystem
@@ -217,8 +247,21 @@ Base URL: http://localhost:5000
   PUT    /renewal_rates/<id>         Update the renewal_rate value
   DELETE /renewal_rates/<id>         Delete a scenario
 
-POST requires X1, X2, X3, X4 and X5 as floats. Both form-encoded and JSON
-bodies are accepted.
+POST requires X1, X2, X3, X4 and X5 as numbers between 0 and 1. Both
+form-encoded and JSON bodies are accepted.
+
+POST can also override any model parameter. Anything not given uses the
+defaults in model.py, and the values used are saved under "parameters":
+
+  alpha, alpha2, w3, w4, eta, o0   0 to 1
+  dt                               0.01 to 2
+  steps                            integer, 1 to 10000
+
+PUT requires renewal_rate as a number between 0 and 1.
+
+If RENEWAL_API_KEY is set, add the header to every request, for example:
+
+  curl -H "X-API-Key: $RENEWAL_API_KEY" http://localhost:5000/renewal_rates
 
 Form example:
 
@@ -230,6 +273,12 @@ JSON example:
   curl -X POST http://localhost:5000/renewal_rates \
     -H "Content-Type: application/json" \
     -d '{"X1": 0.5, "X2": 0.7, "X3": 0.1, "X4": 0.6, "X5": 0.8}'
+
+JSON example with parameter overrides:
+
+  curl -X POST http://localhost:5000/renewal_rates \
+    -H "Content-Type: application/json" \
+    -d '{"X1": 0.5, "X2": 0.7, "X3": 0.1, "X4": 0.6, "X5": 0.8, "steps": 50}'
 
 Windows curl notes:
 
@@ -257,11 +306,15 @@ Example response (HTTP 201):
     "renewal_rate1": {
       "X1": 0.5, "X2": 0.7, "X3": 0.1, "X4": 0.6, "X5": 0.8,
       "inputs": {"X1": 0.5, "X2": 0.7, "X3": 0.1, "X4": 0.6, "X5": 0.8},
+      "parameters": {
+        "alpha": 0.4, "alpha2": 0.6, "w3": 0.4, "w4": 0.6,
+        "eta": 0.5, "dt": 1.0, "o0": 0.5, "steps": 20
+      },
       "intermediates": {
         "h1": 0.522, "h2": 0.612,
         "h3": 0.185464, "h4": 0.185464, "s": 0.814536
       },
-      "renewal_rate": 0.3721912730009128
+      "renewal_rate": 0.8145357000350952
     }
   }
 
@@ -275,10 +328,11 @@ Other examples:
 
 Status codes:
 
-  200  successful read / update response
-  201  scenario created or updated
+  200  successful read / update
+  201  scenario created
   204  scenario deleted
-  400  missing or non-numeric input
+  400  missing, non-numeric or out-of-range input
+  401  missing or wrong X-API-Key (only when RENEWAL_API_KEY is set)
   404  scenario id not found
   415  request body was not readable (fixed; form and JSON both work now)
 
@@ -288,13 +342,17 @@ Notes:
     The counter in meta/renewal_rate_counter is updated in a Firestore
     transaction so concurrent POSTs cannot reuse an ID.
   - PUT merges the new renewal_rate into the existing document, so the stored
-    inputs and intermediates are preserved.
+    inputs and intermediates are preserved. It returns the whole updated
+    scenario.
   - GET /renewal_rates returns a JSON object keyed by scenario id. It returns
     {} when the collection is empty.
 
 
 MODEL AND VARIABLES
 -------------------
+A conceptual diagram of the model is in docs/model_diagram.svg (and a PNG
+copy in docs/model_diagram.png).
+
 Input layer:
 
   X1  Seat quality        Comfort and view of the holder's seat.
@@ -342,22 +400,21 @@ values. The dashboard displays this limitation as well.
 
 PARAMETER DEFAULTS
 ------------------
-API (main.py):
-  alpha  = 0.4    alpha2 = 0.6
-  w3     = 0.4    w4     = 0.6
-  eta    = 0.03   dt     = 0.02
-  O(0)   = 0.1    steps  = 800
+The equations and defaults live in one place, model.py, and both the API and
+the dashboard use them. They match the Excel worked example:
 
-Excel / dashboard simulator defaults:
   alpha  = 0.4    alpha2 = 0.6
   w3     = 0.4    w4     = 0.6
   eta    = 0.5    dt     = 1.0
-  O(0)   = 0.5    steps  = 20 (adjustable in the dashboard)
+  O(0)   = 0.5    steps  = 20
 
-The equations are identical, but the timing assumptions differ. This means a
-scenario saved through the API can have a different renewal_rate from the same
-inputs in the dashboard simulator. The dashboard shows a note about this in the
-"Saved scenarios" tab.
+With these settings O(t) settles at the aggregated impact within 20 steps,
+so the API and the dashboard give the same renewal rate for the same inputs.
+
+Scenarios saved before this change were computed with older API timing
+(eta = 0.03, dt = 0.02, O(0) = 0.1, 800 steps). That run stopped well short
+of the settled value, so those stored renewal rates are lower. They have no
+"parameters" field. Re-POST their inputs to recompute them.
 
 With the Excel sample values (X1=0.7, X2=0.6, X3=0.5, X4=0.6, X5=0.5) the
 dashboard reproduces the worked example:
@@ -367,6 +424,26 @@ dashboard reproduces the worked example:
   h3 = h4 = 0.482
   aggregated impact = 0.518
   O converges to 0.518
+
+
+TESTS
+-----
+The tests use an in-memory store instead of Firestore, so they need no key.
+
+Linux/macOS:
+
+  myenv/bin/pip install -r requirements-dev.txt
+  myenv/bin/python -m pytest
+
+Windows PowerShell:
+
+  .\myenv\Scripts\pip.exe install -r requirements-dev.txt
+  .\myenv\Scripts\python.exe -m pytest
+
+tests/test_model.py checks the Excel worked example, convergence, the
+direction of every input, and that all values stay between 0 and 1.
+tests/test_api.py checks every endpoint, input validation, parameter
+overrides and the API key.
 
 
 DASHBOARD
@@ -461,8 +538,11 @@ SECURITY NOTES
 - Never commit or share the service account key.
 - If the key is ever exposed, revoke it in the Firebase console and generate a
   new one.
-- The current API has no authentication and binds to 0.0.0.0. Use it only on a
-  trusted network, or add authentication before exposing it publicly.
+- The API listens on 127.0.0.1 by default. To reach it from other machines,
+  set RENEWAL_API_KEY (a long random value) and API_HOST. Without a key it
+  refuses to start on a non-local address.
+- The API key is a shared secret sent over plain HTTP. Before exposing the
+  API to the internet, put it behind HTTPS (for example a reverse proxy).
 
 ================================================================================
 Sources: Renewal_Model_Conceptual_Numerical.xlsx, Variable_Definitions.docx
