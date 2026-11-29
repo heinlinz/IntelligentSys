@@ -32,6 +32,9 @@ class InMemoryStore:
     def update(self, scenario_id, fields):
         self.docs.setdefault(scenario_id, {}).update(copy.deepcopy(fields))
 
+    def replace(self, scenario_id, data):
+        self.docs[scenario_id] = copy.deepcopy(data)
+
     def delete(self, scenario_id):
         del self.docs[scenario_id]
 

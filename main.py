@@ -89,6 +89,10 @@ class FirestoreStore:
         # merge=True keeps the stored inputs/intermediates intact
         self._collection.document(scenario_id).set(fields, merge=True)
 
+    def replace(self, scenario_id, data):
+        """Overwrite the whole document (used by scripts/recompute_scenarios.py)."""
+        self._collection.document(scenario_id).set(data)
+
     def delete(self, scenario_id):
         self._collection.document(scenario_id).delete()
 
@@ -115,6 +119,33 @@ def parse_number(data, name, low, high, errors, integer=False):
         errors[name] = '{} must be between {} and {}'.format(name, low, high)
         return None
     return value
+
+
+def build_scenario(inputs, params=None):
+    """Run the model and return the document stored for one scenario.
+
+    inputs: dict with X1..X5. params: full or partial parameter dict;
+    missing values use model.DEFAULT_PARAMS.
+    """
+    params = {**model.DEFAULT_PARAMS, **(params or {})}
+    inputs = {name: inputs[name] for name in model.INPUT_NAMES}
+    outcome = model.simulate(
+        *(inputs[name] for name in model.INPUT_NAMES), **params
+    )
+    # X1..X5 are stored both at the top level and nested under 'inputs'.
+    return {
+        **inputs,
+        'inputs': dict(inputs),
+        'parameters': params,
+        'intermediates': {
+            'h1': outcome['h1'],
+            'h2': outcome['h2'],
+            'h3': outcome['h3'],
+            'h4': outcome['h4'],
+            's': outcome['aggregated'],
+        },
+        'renewal_rate': outcome['final'],
+    }
 
 
 class RenewalRate(Resource):
@@ -179,25 +210,7 @@ class RenewalRateList(Resource):
         if errors:
             abort(400, message=errors)
 
-        outcome = model.simulate(
-            *(inputs[name] for name in model.INPUT_NAMES), **params
-        )
-
-        # X1..X5 are stored both at the top level and nested under 'inputs'.
-        result = {
-            **inputs,
-            'inputs': dict(inputs),
-            'parameters': params,
-            'intermediates': {
-                'h1': outcome['h1'],
-                'h2': outcome['h2'],
-                'h3': outcome['h3'],
-                'h4': outcome['h4'],
-                's': outcome['aggregated'],
-            },
-            'renewal_rate': outcome['final'],
-        }
-
+        result = build_scenario(inputs, params)
         scenario_id = self.store.create(result)
         return {scenario_id: result}, 201
 
