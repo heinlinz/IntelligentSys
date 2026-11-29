@@ -5,7 +5,10 @@ import pandas as pd
 import requests
 import streamlit as st
 
-from model import DEFAULT_PARAMS as D, simulate
+from model import DEFAULT_PARAMS as D, INPUT_NAMES, simulate
+from sources import (
+    BASIS_LABELS, LINK_EVIDENCE, PARAMETER_EVIDENCE, REFERENCES, cite,
+)
 
 
 st.set_page_config(
@@ -16,6 +19,8 @@ st.set_page_config(
 
 API_URL = os.environ.get("RENEWAL_API_URL", "http://localhost:5000")
 API_KEY = os.environ.get("RENEWAL_API_KEY", "")
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DIAGRAM_PATH = os.path.join(BASE_DIR, "docs", "model_diagram.png")
 
 # Definitions and effects come from Variable_Definitions.docx.
 INPUT_VARIABLES = [
@@ -92,11 +97,47 @@ OUTPUT_VARIABLES = [
     },
 ]
 
-LAYER_COLORS = {
-    "Input": ("#e8f1ff", "#2f6fdb"),
-    "Hidden": ("#fff4e5", "#d97706"),
-    "Output": ("#e9f8ef", "#18864b"),
+
+# key, plain name, what 0 means, what 1 means, is a higher value better?
+SLIDERS = [
+    ("X1", "Seat quality", "poor seat", "excellent seat", True),
+    ("X2", "Team performance", "losing", "winning", True),
+    ("X3", "Ticket price", "cheap", "very expensive", False),
+    ("X4", "Package benefits", "no perks", "many perks", True),
+    ("X5", "Stadium access", "hard to reach", "easy to reach", True),
+]
+
+# Short action labels for the "What would help most?" chart.
+LEVER_LABELS = {
+    "X1": "Better seats",
+    "X2": "Better team",
+    "X3": "Lower price",
+    "X4": "More perks",
+    "X5": "Easier access",
 }
+
+PRESETS = {
+    "Excel worked example": {"X1": 0.7, "X2": 0.6, "X3": 0.5, "X4": 0.6, "X5": 0.5},
+    "Happy fan, fair price": {"X1": 0.8, "X2": 0.7, "X3": 0.2, "X4": 0.7, "X5": 0.8},
+    "Big price hike": {"X1": 0.7, "X2": 0.6, "X3": 0.9, "X4": 0.6, "X5": 0.5},
+    "Losing season": {"X1": 0.5, "X2": 0.1, "X3": 0.4, "X4": 0.5, "X5": 0.5},
+    "Bare-bones ticket": {"X1": 0.4, "X2": 0.5, "X3": 0.5, "X4": 0.0, "X5": 0.2},
+}
+DEFAULT_PRESET = "Excel worked example"
+
+PARAM_SLIDERS = [
+    # key, label, min, max, step, help
+    ("alpha", "α · weight of team performance in satisfaction", 0.0, 1.0, 0.05,
+     "0 = only seat quality matters, 1 = only team performance matters."),
+    ("alpha2", "α₂ · weight of package benefits in switching cost", 0.0, 1.0, 0.05,
+     "0 = only stadium access matters, 1 = only package benefits matter."),
+    ("w3", "w3 · weight of peer pressure", 0.0, 1.0, 0.05, None),
+    ("w4", "w4 · weight of turnover", 0.0, 1.0, 0.05, None),
+    ("eta", "η · how fast the rate adapts", 0.0, 1.0, 0.05, None),
+    ("dt", "Δt · time step", 0.1, 2.0, 0.1, None),
+    ("o0", "O(0) · starting renewal rate", 0.0, 1.0, 0.01, None),
+    ("steps", "Time steps", 5, 100, 1, None),
+]
 
 
 def variable_frame(variables):
@@ -105,374 +146,471 @@ def variable_frame(variables):
     ]
 
 
-def node_card(symbol, name, layer):
-    background, border = LAYER_COLORS[layer]
-    st.markdown(
-        f"""
-        <div style="background:{background}; border:1px solid {border};
-                    border-radius:12px; padding:0.65rem 0.5rem;
-                    text-align:center; min-height:96px;">
-            <div style="font-size:0.7rem; letter-spacing:0.08em;
-                        text-transform:uppercase; color:#6b7280;">{layer}</div>
-            <div style="font-size:1.25rem; font-weight:700; color:#111827;
-                        line-height:1.2;">{symbol}</div>
-            <div style="font-size:0.85rem; color:#374151;">{name}</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
+def init_state():
+    for key, value in PRESETS[DEFAULT_PRESET].items():
+        st.session_state.setdefault(key, value)
+    for key, value in D.items():
+        st.session_state.setdefault(key, value)
+
+
+def apply_preset():
+    name = st.session_state.get("preset")
+    if name in PRESETS:
+        st.session_state.update(PRESETS[name])
+        st.toast(f"Loaded preset: {name}")
+    st.session_state["preset"] = None
+
+
+def reset_parameters():
+    st.session_state.update(D)
+
+
+def current_inputs():
+    return {name: st.session_state[name] for name in INPUT_NAMES}
+
+
+def current_params():
+    return {key: st.session_state[key] for key in D}
+
+
+def run(inputs, params):
+    return simulate(*(inputs[name] for name in INPUT_NAMES), **params)
+
+
+def verdict(rate):
+    if rate >= 0.65:
+        return "Likely to renew", "green", ":material/thumb_up:"
+    if rate >= 0.40:
+        return "Undecided", "orange", ":material/help:"
+    return "Likely to leave", "red", ":material/thumb_down:"
+
+
+def lever_frame(inputs, params, base_rate):
+    """How much the renewal rate changes if each input improves by 0.1."""
+    rows = []
+    for key, name, _, _, higher_is_better in SLIDERS:
+        moved = dict(inputs)
+        step = 0.1 if higher_is_better else -0.1
+        moved[key] = min(1.0, max(0.0, moved[key] + step))
+        change = (run(moved, params)["final"] - base_rate) * 100
+        label = LEVER_LABELS[key]
+        if moved[key] == inputs[key]:
+            label += " (maxed)"
+        rows.append({"Change (by 0.1)": label, "Renewal rate gain (points)": change})
+    return pd.DataFrame(rows).sort_values(
+        "Renewal rate gain (points)", ascending=False
     )
 
 
-def arrow():
-    st.markdown(
-        "<div style='text-align:center; font-size:1.5rem; color:#9ca3af;'>↓</div>",
-        unsafe_allow_html=True,
+def api_headers():
+    return {"X-API-Key": API_KEY} if API_KEY else {}
+
+
+def describe_api_error(exc, api_url):
+    response = getattr(exc, "response", None)
+    if response is not None and response.status_code == 401:
+        return (
+            "The API rejected the request (401). Set **RENEWAL_API_KEY** to "
+            "the same value the API uses, then restart the dashboard."
+        )
+    if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
+        return (
+            f"Can't reach the API at {api_url}. Start it in another terminal "
+            "with `myenv/bin/python main.py`."
+        )
+    return f"The API returned an error: {exc}"
+
+
+@st.cache_data(ttl=30, show_spinner="Loading saved scenarios…")
+def load_scenarios(api_url):
+    response = requests.get(
+        f"{api_url.rstrip('/')}/renewal_rates", headers=api_headers(), timeout=5
     )
+    response.raise_for_status()
+    return response.json()
+
+
+def save_scenario(api_url, inputs, params):
+    response = requests.post(
+        f"{api_url.rstrip('/')}/renewal_rates",
+        json={**inputs, **params},
+        headers=api_headers(),
+        timeout=10,
+    )
+    response.raise_for_status()
+    return next(iter(response.json()))
+
+
+init_state()
+st.session_state.setdefault("api_url", API_URL)
 
 
 with st.sidebar:
-    st.header("About this model")
+    st.header("About")
     st.markdown(
-        "This dashboard explains the **season ticket renewal model** "
-        "from the Week 5 ABMS material."
+        "Predicts how likely a **season-ticket holder is to renew**, based on "
+        "five things they experience. Every value runs from **0 to 1**."
     )
     st.markdown(
-        "- **Inputs:** X1–X5\n"
-        "- **Hidden nodes:** h1–h4\n"
-        "- **Output:** O (renewal rate)"
+        "1. Set the five inputs in the **simulator**.\n"
+        "2. Read the predicted renewal rate and what would raise it.\n"
+        "3. **Save** scenarios you want to compare."
     )
-    st.warning(
-        "All weights and input values are **assumptions**, not values taken "
-        "from the research papers. Evidence supports direction and relative "
-        "importance only."
+    st.info(
+        "The weights follow published research on **which factors matter "
+        "more**. The papers don't give exact numbers, so the values "
+        "themselves are our choice. See **How the model works → Where the "
+        "weights come from**.",
+        icon=":material/menu_book:",
     )
     st.caption(
-        "Sources: Renewal_Model_Conceptual_Numerical.xlsx and "
+        "ICT 338 Intelligent Systems · Week 5  \n"
+        "Sources: Renewal_Model_Conceptual_Numerical.xlsx, "
         "Variable_Definitions.docx"
     )
 
 st.title("🎟️ Season Ticket Renewal Model")
-st.caption(
-    "ICT 338 Intelligent Systems · Week 5 · All variables use a 0–1 scale"
+st.caption("Will a season-ticket holder renew? Try different situations and see.")
+
+simulator_tab, saved_tab, model_tab = st.tabs(
+    [":material/tune: What-if simulator",
+     ":material/bookmarks: Saved scenarios",
+     ":material/schema: How the model works"]
 )
-
-overview_tab, dictionary_tab, simulator_tab, saved_tab = st.tabs(
-    ["Model overview", "Variable dictionary", "What-if simulator", "Saved scenarios"]
-)
-
-
-with overview_tab:
-    st.subheader("How the model flows")
-    st.write(
-        "Inputs (X1–X5) feed two hidden nodes: satisfaction (h1) and switching "
-        "cost (h2). Those two feed peer pressure (h3) and turnover (h4). The "
-        "last two drive the output, the renewal rate (O). **Less peer pressure "
-        "and less turnover mean more renewal.**"
-    )
-
-    input_columns = st.columns(5)
-    for column, variable in zip(input_columns, INPUT_VARIABLES):
-        with column:
-            node_card(variable["Symbol"], variable["Variable"], "Input")
-
-    arrow()
-
-    first_hidden = st.columns([1, 1, 1])
-    with first_hidden[0]:
-        node_card("h1", "Satisfaction", "Hidden")
-    with first_hidden[2]:
-        node_card("h2", "Switching cost", "Hidden")
-
-    arrow()
-
-    second_hidden = st.columns([1, 1, 1, 1, 1])
-    with second_hidden[1]:
-        node_card("h3", "Peer pressure", "Hidden")
-    with second_hidden[3]:
-        node_card("h4", "Turnover", "Hidden")
-
-    arrow()
-
-    output_column = st.columns([2, 1, 2])
-    with output_column[1]:
-        node_card("O", "Renewal rate", "Output")
-
-    st.divider()
-    st.subheader("Equations")
-
-    left_equations, right_equations = st.columns(2)
-    with left_equations:
-        st.latex(r"h_1 = (\alpha X_2 + (1-\alpha) X_1)(1-X_3)")
-        st.latex(r"h_2 = (\alpha_2 X_4 + (1-\alpha_2) X_5)(1-X_3)")
-        st.latex(r"h_3 = (1-h_1)(1-h_2)")
-    with right_equations:
-        st.latex(r"h_4 = (1-h_1)(1-h_2)")
-        st.latex(r"\text{impact} = w_3(1-h_3) + w_4(1-h_4)")
-        st.latex(
-            r"O(t+1) = O(t) + \eta \,(\text{impact} - O(t))\,\Delta t"
-        )
-
-    st.info(
-        "The (1 − value) parts flip a **negative factor**. For example, "
-        "(1 − X3) means a high price lowers both satisfaction and switching "
-        "cost. h3 and h4 currently use the same formula, so they always have "
-        "equal values."
-    )
-
-
-with dictionary_tab:
-    st.subheader("What each variable means")
-    st.write(
-        "All values are on a **0–1 scale**. The tables below use the "
-        "definitions from Variable_Definitions.docx."
-    )
-
-    st.markdown("#### Input layer — X1 to X5")
-    st.dataframe(
-        variable_frame(INPUT_VARIABLES),
-        hide_index=True,
-        width="stretch",
-    )
-
-    st.markdown("#### Hidden layer — h1 to h4")
-    st.dataframe(
-        variable_frame(HIDDEN_VARIABLES),
-        hide_index=True,
-        width="stretch",
-    )
-
-    st.markdown("#### Output layer — O")
-    st.dataframe(
-        variable_frame(OUTPUT_VARIABLES),
-        hide_index=True,
-        width="stretch",
-    )
-
-    st.caption(
-        "α = weight of team performance in h1 · α₂ = weight of package "
-        "benefit in h2 · w3/w4 = weights of peer pressure and turnover in the "
-        "output · η = adaptation rate · Δt = time step."
-    )
 
 
 with simulator_tab:
-    st.subheader("What-if simulator")
-    st.write(
-        "Move the inputs and watch how the hidden nodes and the renewal rate "
-        "change. The defaults match the worked example on the Numerical sheet."
-    )
-
-    st.balloons()
-
-    controls, results = st.columns([1, 1.4])
+    controls, results = st.columns([1, 1.5], gap="large")
 
     with controls:
-        st.markdown("##### Inputs (0–1)")
-        x1 = st.slider(
-            "X1 · Seat quality", 0.0, 1.0, 0.7, 0.01,
-            help="0 = poor seat, 1 = excellent seat",
-        )
-        x2 = st.slider(
-            "X2 · Team performance", 0.0, 1.0, 0.6, 0.01,
-            help="0 = poor on-field performance, 1 = excellent",
-        )
-        x3 = st.slider(
-            "X3 · Expensive price", 0.0, 1.0, 0.5, 0.01,
-            help="0 = cheap, 1 = very expensive (higher is worse)",
-        )
-        x4 = st.slider(
-            "X4 · Package benefit", 0.0, 1.0, 0.6, 0.01,
-            help="0 = no perks, 1 = many perks",
-        )
-        x5 = st.slider(
-            "X5 · Stadium access", 0.0, 1.0, 0.5, 0.01,
-            help="0 = hard to reach, 1 = easy to reach",
-        )
+        with st.container(border=True):
+            st.markdown("##### The holder's situation")
+            st.selectbox(
+                "Start from a preset",
+                list(PRESETS),
+                index=None,
+                placeholder="Choose a preset…",
+                key="preset",
+                on_change=apply_preset,
+            )
+            for key, name, low, high, higher_is_better in SLIDERS:
+                st.slider(
+                    f"{name} ({key})",
+                    0.0, 1.0, step=0.05, key=key,
+                    help=f"0 = {low}, 1 = {high}."
+                    + ("" if higher_is_better else " Higher is worse."),
+                )
 
-        with st.expander("Model parameters (assumptions)"):
-            alpha = st.slider(
-                "α · team performance weight in h1", 0.0, 1.0, D["alpha"], 0.05
+        with st.expander("Model settings (advanced)", icon=":material/settings:"):
+            st.caption(
+                "Defaults match the Excel worked example. Hover the ? on each "
+                "setting to see which research it is based on."
             )
-            alpha2 = st.slider(
-                "α₂ · package benefit weight in h2", 0.0, 1.0, D["alpha2"], 0.05
-            )
-            w3 = st.slider(
-                "w3 · weight of (1 − peer pressure)", 0.0, 1.0, D["w3"], 0.05
-            )
-            w4 = st.slider(
-                "w4 · weight of (1 − turnover)", 0.0, 1.0, D["w4"], 0.05
-            )
-            eta = st.slider(
-                "η · adaptation rate", 0.0, 1.0, D["eta"], 0.05
-            )
-            dt = st.slider("Δt · time step", 0.1, 2.0, D["dt"], 0.1)
-            o0 = st.slider(
-                "O(0) · starting renewal rate", 0.0, 1.0, D["o0"], 0.01
-            )
-            steps = st.slider("Time steps", 5, 100, D["steps"], 1)
+            for key, label, low, high, step, help_text in PARAM_SLIDERS:
+                evidence = PARAMETER_EVIDENCE[key]
+                source_help = (
+                    (help_text + "\n\n" if help_text else "")
+                    + evidence["why"]
+                    + "\n\n**Source:** " + cite(evidence["refs"])
+                )
+                st.slider(label, low, high, step=step, key=key, help=source_help)
+            st.button("Reset to defaults", on_click=reset_parameters,
+                      icon=":material/restart_alt:")
 
-    outcome = simulate(
-        x1, x2, x3, x4, x5,
-        alpha, alpha2, w3, w4, eta, dt, o0, steps,
-    )
+    inputs = current_inputs()
+    params = current_params()
+    outcome = run(inputs, params)
+    rate = outcome["final"]
+    label, color, icon = verdict(rate)
 
     with results:
-        st.markdown("##### Hidden nodes and output")
-        metric_columns = st.columns(3)
-        with metric_columns[0]:
-            st.metric("h1 · Satisfaction", f"{outcome['h1']:.3f}")
-        with metric_columns[1]:
-            st.metric("h2 · Switching cost", f"{outcome['h2']:.3f}")
-        with metric_columns[2]:
-            st.metric("h3 · Peer pressure", f"{outcome['h3']:.3f}")
-
-        metric_columns = st.columns(3)
-        with metric_columns[0]:
-            st.metric("h4 · Turnover", f"{outcome['h4']:.3f}")
-        with metric_columns[1]:
-            st.metric(
-                "Aggregated impact",
-                f"{outcome['aggregated']:.3f}",
-                help="The target the renewal rate moves toward.",
-            )
-        with metric_columns[2]:
-            st.metric(
-                f"O({steps}) · Renewal rate",
-                f"{outcome['final']:.3f}",
-                delta=f"{outcome['final'] - o0:+.3f} vs O(0)",
+        with st.container(border=True):
+            headline, badge_column = st.columns([2, 1], vertical_alignment="center")
+            with headline:
+                st.metric(
+                    "Predicted renewal rate",
+                    f"{rate:.1%}",
+                    help="O after the chosen number of time steps. "
+                    "0% = will leave, 100% = will renew.",
+                )
+            with badge_column:
+                st.badge(label, icon=icon, color=color)
+            st.progress(min(max(rate, 0.0), 1.0))
+            st.caption(
+                f"Roughly {round(rate * 100)} out of 100 holders in this "
+                "situation would renew. Below 40% = likely to leave, "
+                "40–65% = undecided, 65% and up = likely to renew."
             )
 
-        trajectory_frame = pd.DataFrame(
-            {
-                "t": np.arange(steps + 1),
-                "Renewal rate O(t)": outcome["trajectory"],
-                "Aggregated impact (target)": np.full(
-                    steps + 1, outcome["aggregated"]
-                ),
-            }
+        st.markdown("##### Why: the four hidden factors")
+        factor_columns = [*st.columns(2), *st.columns(2)]
+        factors = [
+            ("Satisfaction", "h1", True, "How happy the holder is. Comes from seat quality and team performance, reduced by price."),
+            ("Switching cost", "h2", True, "How locked-in the holder feels. Comes from package benefits and access, reduced by price."),
+            ("Peer pressure", "h3", False, "Pressure from others to leave. Low when satisfaction and switching cost are high."),
+            ("Turnover", "h4", False, "Tendency to leave. Currently uses the same formula as peer pressure."),
+        ]
+        for column, (name, key, good_when_high, help_text) in zip(factor_columns, factors):
+            with column:
+                st.metric(
+                    f"{name} ({key}) · " + (
+                        "higher is better" if good_when_high else "lower is better"
+                    ),
+                    f"{outcome[key]:.2f}",
+                    help=help_text,
+                    border=True,
+                )
+
+        st.markdown("##### What would help most?")
+        st.caption("Change in renewal rate if each input improves by 0.1.")
+        levers = lever_frame(inputs, params, rate)
+        st.bar_chart(
+            levers,
+            x="Change (by 0.1)",
+            y="Renewal rate gain (points)",
+            x_label="",
+            horizontal=True,
+            sort=False,
+            height=230,
         )
-        st.line_chart(
-            trajectory_frame,
-            x="t",
-            y=["Renewal rate O(t)", "Aggregated impact (target)"],
-            y_label="Rate (0–1)",
-            height=320,
-        )
-
-        if outcome["aggregated"] > o0:
-            st.success(
-                "Aggregated impact is above O(0), so the renewal rate rises "
-                "toward the target."
-            )
-        elif outcome["aggregated"] < o0:
-            st.warning(
-                "Aggregated impact is below O(0), so the renewal rate falls "
-                "toward the target."
-            )
-        else:
+        best = levers.iloc[0]
+        if best["Renewal rate gain (points)"] > 0.05:
             st.info(
-                "Aggregated impact equals O(0), so the renewal rate stays "
-                "unchanged."
+                f"**{best['Change (by 0.1)']}** gives the biggest gain "
+                "for the same 0.1 step: "
+                f"+{best['Renewal rate gain (points)']:.1f} points.",
+                icon=":material/lightbulb:",
             )
 
-    with st.expander("Price sensitivity: what happens when X3 rises?"):
-        price_levels = sorted(
-            {
-                round(min(1.0, x3 + bump), 2)
-                for bump in (0.0, 0.2, 0.4)
-            }
-        )
-        price_curves = {"t": np.arange(steps + 1)}
-        for level in price_levels:
-            price_outcome = simulate(
-                x1, x2, level, x4, x5,
-                alpha, alpha2, w3, w4, eta, dt, o0, steps,
+        with st.expander("How the rate settles over time", icon=":material/show_chart:"):
+            steps = params["steps"]
+            st.line_chart(
+                pd.DataFrame({
+                    "Time step": np.arange(steps + 1),
+                    "Renewal rate": outcome["trajectory"],
+                    "Where it settles": np.full(steps + 1, outcome["aggregated"]),
+                }),
+                x="Time step",
+                y=["Renewal rate", "Where it settles"],
+                y_label="Rate (0–1)",
+                height=280,
             )
-            price_curves[f"X3 = {level:.2f}"] = price_outcome["trajectory"]
+            st.caption(
+                "Each step, the renewal rate moves part of the way toward the "
+                "value where it settles (the aggregated impact)."
+            )
 
-        st.line_chart(
-            pd.DataFrame(price_curves),
-            x="t",
-            y=[f"X3 = {level:.2f}" for level in price_levels],
-            y_label="Renewal rate O(t)",
-            height=300,
-        )
-        st.caption(
-            "A higher price lowers both satisfaction and switching cost, so "
-            "peer pressure and turnover rise and the renewal rate falls."
-        )
+        with st.expander("What if the price changes?", icon=":material/sell:"):
+            levels = sorted({round(min(1.0, max(0.0, inputs["X3"] + d)), 2)
+                             for d in (-0.2, 0.0, 0.2, 0.4)})
+            price_rows = []
+            for level in levels:
+                moved = dict(inputs, X3=level)
+                price_rows.append({
+                    "Ticket price (X3)": f"{level:.2f}"
+                    + (" (current)" if level == round(inputs["X3"], 2) else ""),
+                    "Renewal rate (%)": run(moved, params)["final"] * 100,
+                })
+            st.bar_chart(
+                pd.DataFrame(price_rows),
+                x="Ticket price (X3)",
+                y="Renewal rate (%)",
+                sort=False,
+                height=260,
+            )
+            st.caption(
+                "A higher price lowers both satisfaction and switching cost, "
+                "so the renewal rate falls."
+            )
+
+        if st.button("Save this scenario", type="primary",
+                     icon=":material/bookmark_add:"):
+            try:
+                scenario_id = save_scenario(
+                    st.session_state["api_url"], inputs, params
+                )
+                load_scenarios.clear()
+                st.toast(f"Saved as {scenario_id}", icon=":material/check_circle:")
+            except requests.RequestException as exc:
+                st.error(describe_api_error(exc, st.session_state["api_url"]))
 
 
 with saved_tab:
-    st.subheader("Saved scenarios")
-    st.write(
-        "These scenarios come from the `renewal_rates` collection in "
-        "Firestore, read through the Flask API."
-    )
-    st.caption(
-        "The API and the simulator share the same model and defaults "
-        "(η = 0.5, Δt = 1, O(0) = 0.5, 20 steps). Each new scenario stores the "
-        "parameters it used. Scenarios saved before this change have no stored "
-        "parameters and were computed with older timing (η = 0.03, Δt = 0.02, "
-        "O(0) = 0.1, 800 steps), so their renewal rates are lower."
-    )
+    top_left, top_right = st.columns([3, 1], vertical_alignment="bottom")
+    with top_left:
+        st.markdown("##### Saved scenarios")
+        st.caption("Stored in Firestore, read through the Flask API.")
+    with top_right:
+        if st.button("Refresh", icon=":material/refresh:", width="stretch"):
+            load_scenarios.clear()
 
-    api_url = st.text_input("API base URL", value=API_URL)
+    with st.expander("Connection settings", icon=":material/link:"):
+        st.text_input("API base URL", key="api_url")
+        st.caption(
+            "API key: " + ("set from RENEWAL_API_KEY" if API_KEY else "not set")
+        )
 
-    if st.button("Load saved scenarios", type="primary"):
-        try:
-            response = requests.get(
-                f"{api_url.rstrip('/')}/renewal_rates",
-                headers={"X-API-Key": API_KEY} if API_KEY else {},
-                timeout=5,
-            )
-            response.raise_for_status()
-            st.session_state["saved_scenarios"] = response.json()
-            st.session_state["saved_error"] = None
-        except requests.RequestException as exc:
-            st.session_state["saved_scenarios"] = None
-            st.session_state["saved_error"] = str(exc)
-
-    saved_error = st.session_state.get("saved_error")
-    saved_scenarios = st.session_state.get("saved_scenarios")
+    api_url = st.session_state["api_url"]
+    try:
+        saved = load_scenarios(api_url)
+        saved_error = None
+    except requests.RequestException as exc:
+        saved, saved_error = None, describe_api_error(exc, api_url)
 
     if saved_error:
-        st.error(f"Could not reach the API at {api_url}: {saved_error}")
-        st.code("myenv/bin/python main.py", language="bash")
-    elif saved_scenarios is None:
+        st.error(saved_error, icon=":material/cloud_off:")
+    elif not saved:
         st.info(
-            "Click **Load saved scenarios** to fetch the data from Firestore. "
-            "The Flask API must be running."
-        )
-    elif not saved_scenarios:
-        st.info(
-            "The Firestore collection is empty. Create a scenario with a POST "
-            "to `/renewal_rates` first."
+            "No scenarios yet. Use **Save this scenario** in the simulator.",
+            icon=":material/inbox:",
         )
     else:
         rows = []
-        for scenario_id, payload in saved_scenarios.items():
-            inputs = payload.get("inputs", {})
-            intermediates = payload.get("intermediates", {})
+        for scenario_id, payload in saved.items():
+            stored_inputs = payload.get("inputs", {})
             row = {"Scenario": scenario_id}
-            for name in ["X1", "X2", "X3", "X4", "X5"]:
-                row[name] = payload.get(name, inputs.get(name))
-            for name in ["h1", "h2", "h3", "h4", "s"]:
-                row[name] = intermediates.get(name)
-            row["Renewal rate"] = payload.get("renewal_rate")
+            for key, name, *_ in SLIDERS:
+                row[f"{name} ({key})"] = payload.get(key, stored_inputs.get(key))
+            rate_value = payload.get("renewal_rate")
+            row["Renewal rate"] = rate_value * 100 if rate_value is not None else None
+            row["Verdict"] = verdict(rate_value)[0] if rate_value is not None else ""
+            row["Model"] = "Current" if "parameters" in payload else "Old timing"
             rows.append(row)
 
-        saved_frame = pd.DataFrame(rows)
-        saved_frame["_order"] = (
-            saved_frame["Scenario"].str.extract(r"(\d+)$").astype(float)
+        frame = pd.DataFrame(rows)
+        frame["_order"] = frame["Scenario"].str.extract(r"(\d+)$").astype(float)
+        frame = frame.sort_values("_order").drop(columns="_order")
+
+        summary = st.columns(3)
+        summary[0].metric("Scenarios", len(frame), border=True)
+        summary[1].metric(
+            "Average renewal rate", f"{frame['Renewal rate'].mean():.1f}%", border=True
         )
-        saved_frame = saved_frame.sort_values("_order").drop(columns="_order")
+        best_row = frame.loc[frame["Renewal rate"].idxmax()]
+        summary[2].metric(
+            "Best scenario", best_row["Scenario"],
+            f"{best_row['Renewal rate']:.1f}%", delta_color="off", border=True,
+        )
 
-        st.dataframe(saved_frame, hide_index=True, width="stretch")
+        old_count = int((frame["Model"] == "Old timing").sum())
+        if old_count:
+            st.warning(
+                f"{old_count} scenario(s) were saved with the old API timing, "
+                "so their rates are too low. Recompute them with "
+                "`myenv/bin/python scripts/recompute_scenarios.py --apply`.",
+                icon=":material/history:",
+            )
 
-        st.markdown("##### Renewal rate by scenario")
+        st.dataframe(
+            frame,
+            hide_index=True,
+            width="stretch",
+            column_config={
+                "Renewal rate": st.column_config.ProgressColumn(
+                    "Renewal rate", min_value=0, max_value=100, format="%.1f%%"
+                ),
+                **{
+                    f"{name} ({key})": st.column_config.NumberColumn(format="%.2f")
+                    for key, name, *_ in SLIDERS
+                },
+            },
+        )
+
         st.bar_chart(
-            saved_frame.set_index("Scenario")[["Renewal rate"]],
-            y_label="Renewal rate",
-            height=300,
+            frame,
+            x="Scenario",
+            y="Renewal rate",
+            y_label="Renewal rate (%)",
+            sort=False,
+            height=280,
+        )
+
+
+with model_tab:
+    st.markdown("##### How the model works")
+    st.write(
+        "Five inputs shape two feelings: **satisfaction** and **switching "
+        "cost** (how locked-in the holder is). When those are low, **peer "
+        "pressure** and **turnover** rise, and the **renewal rate** falls. "
+        "Price is the only input that pushes renewal down."
+    )
+    if os.path.exists(DIAGRAM_PATH):
+        st.image(DIAGRAM_PATH, width="stretch")
+
+    st.markdown("##### Where the weights come from")
+    st.write(
+        "Each weight follows what published studies found about **which "
+        "factor matters more**. None of the papers gives the exact numbers, "
+        "so the values are our assumptions, chosen to match that evidence."
+    )
+    weight_rows = []
+    for key, evidence in PARAMETER_EVIDENCE.items():
+        weight_rows.append({
+            "Parameter": evidence["name"],
+            "Value": D[key],
+            "Basis": BASIS_LABELS[evidence["basis"]],
+            "Why this value": evidence["why"],
+            "Who said it": cite(evidence["refs"]),
+        })
+    st.dataframe(
+        pd.DataFrame(weight_rows),
+        hide_index=True,
+        width="stretch",
+        column_config={
+            "Value": st.column_config.NumberColumn(format="%g", width="small"),
+            "Why this value": st.column_config.TextColumn(width="large"),
+            "Who said it": st.column_config.TextColumn(width="medium"),
+        },
+    )
+
+    with st.expander("Evidence for each arrow (+/−)", icon=":material/fact_check:"):
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {"Link": link, "Sign": sign, "Support": strength,
+                     "Who said it": cite(refs)}
+                    for link, sign, strength, refs in LINK_EVIDENCE
+                ]
+            ),
+            hide_index=True,
+            width="stretch",
+        )
+        st.caption(
+            "\"Definition-based\" means the sign comes from how we defined "
+            "the variable, not from a paper."
+        )
+
+    with st.expander("References", icon=":material/library_books:"):
+        st.markdown(
+            "\n".join(
+                f"{ref_id}. {ref['citation']} [Link]({ref['link']})"
+                for ref_id, ref in REFERENCES.items()
+            )
+        )
+        st.caption(
+            "From the References sheet of Renewal_Model_Conceptual_Numerical.xlsx. "
+            "Check each link before citing."
+        )
+
+    with st.expander("What each variable means", icon=":material/menu_book:"):
+        st.markdown("**Inputs: X1 to X5**")
+        st.dataframe(variable_frame(INPUT_VARIABLES), hide_index=True, width="stretch")
+        st.markdown("**Hidden factors: h1 to h4**")
+        st.dataframe(variable_frame(HIDDEN_VARIABLES), hide_index=True, width="stretch")
+        st.markdown("**Output: O**")
+        st.dataframe(variable_frame(OUTPUT_VARIABLES), hide_index=True, width="stretch")
+
+    with st.expander("Equations", icon=":material/function:"):
+        left_equations, right_equations = st.columns(2)
+        with left_equations:
+            st.latex(r"h_1 = (\alpha X_2 + (1-\alpha) X_1)(1-X_3)")
+            st.latex(r"h_2 = (\alpha_2 X_4 + (1-\alpha_2) X_5)(1-X_3)")
+            st.latex(r"h_3 = h_4 = (1-h_1)(1-h_2)")
+        with right_equations:
+            st.latex(r"\text{impact} = w_3(1-h_3) + w_4(1-h_4)")
+            st.latex(r"O(t+1) = O(t) + \eta \,(\text{impact} - O(t))\,\Delta t")
+        st.caption(
+            "The (1 − value) parts flip a negative factor: a high price (X3) "
+            "lowers both satisfaction and switching cost. h3 and h4 currently "
+            "share one formula, so they are always equal."
         )

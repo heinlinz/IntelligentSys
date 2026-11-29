@@ -53,3 +53,12 @@ def test_outputs_stay_in_unit_range_at_the_corners():
         result = model.simulate(*inputs)
         for key in ('h1', 'h2', 'h3', 'h4', 'aggregated', 'final'):
             assert 0.0 <= result[key] <= 1.0, (inputs, key, result[key])
+
+
+def test_every_parameter_has_evidence_and_valid_references():
+    from sources import PARAMETER_EVIDENCE, LINK_EVIDENCE, REFERENCES, cite
+    assert set(PARAMETER_EVIDENCE) == set(model.DEFAULT_PARAMS)
+    used = [r for e in PARAMETER_EVIDENCE.values() for r in e['refs']]
+    used += [r for *_, refs in LINK_EVIDENCE for r in refs]
+    assert set(used) <= set(REFERENCES)
+    assert 'McDonald, Karg & Vocino (2013) [1]' in cite([1])
