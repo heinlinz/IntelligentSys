@@ -18,23 +18,33 @@ The model itself is simple:
 
   Inputs X1-X5 -> hidden nodes h1/h2 -> hidden nodes h3/h4 -> output O
 
-All variables are measured on a 0-1 scale. All weights and input values are
-ASSUMPTIONS, not values taken from the research papers. The papers support the
-direction and relative importance of the links only.
+All variables are measured on a 0-1 scale. Each weight follows published
+research on the direction of each link and on which factor matters more (see
+WHERE THE WEIGHTS COME FROM). The papers do not give exact numbers, so the
+values themselves are assumptions chosen to match that evidence.
 
 
 PROJECT FILES
 -------------
 model.py                                 The model equations and default
                                          parameters (shared by API + dashboard)
+sources.py                               Research evidence and references for
+                                         every weight and link
 main.py                                  Flask API + Firestore persistence
 dashboard.py                             Streamlit dashboard
 tests/                                   pytest tests (no Firebase key needed)
 docs/model_diagram.svg / .png            Conceptual diagram of the model
 requirements.txt                         Python dependencies
 requirements-dev.txt                     Test dependencies (pytest)
-Renewal_Model_Conceptual_Numerical.xlsx  Model concept, equations, sample values
-Variable_Definitions.docx                Plain-language variable definitions
+scripts/recompute_scenarios.py           Recompute scenarios saved with the old
+                                         API timing (dry run by default)
+deliverables/                            Final submission files:
+  1_Graph_Matrix_Representation.xlsx       adjacency + signed matrices
+  2_Neural_Network_Graph.png / .svg        neural network graph image
+  3_Mathematical_Matrix_Representation.xlsx  weight matrices, live formulas
+  4_Equations_Document.docx / .doc         all equations, worked example
+  Renewal_Model_Conceptual_Numerical.xlsx  original model concept + references
+  Variable_Definitions.docx                original variable definitions
 key.json                                 Firebase service account key (NOT in git)
 myenv/                                   Local virtual environment (NOT in git)
 
@@ -397,6 +407,141 @@ lowers both h1 and h2.
 NOTE: h3 and h4 currently use the same formula, so they always have equal
 values. The dashboard displays this limitation as well.
 
+
+WHERE THE WEIGHTS COME FROM
+---------------------------
+Source: the Links table and References sheet of
+Renewal_Model_Conceptual_Numerical.xlsx (kept in sources.py). The papers
+support the direction and the relative size of each weight; the exact
+numbers are our assumptions.
+
+  α · team performance vs seat quality in satisfaction (h1) = 0.4   [Backed by research]
+    Below 0.5, so team performance counts less than seat quality. On-field
+    performance is part of satisfaction, but it mattered less than expected
+    and satisfaction stayed steady when the team's results swung. Home
+    ground (seat) is one of the five validated satisfaction constructs.
+    Who said it: McDonald, Karg & Vocino (2013) [1]; Chang, Warren & Katz
+    (2023) [3]
+
+  α₂ · package benefit vs stadium access in switching cost (h2) = 0.6   [Backed by research]
+    Above 0.5, so package benefits count more than access. Lost benefits are
+    a recognised switching cost, and exclusive benefits were key branches in
+    renewal decision trees. Access has only indirect support (a transport
+    ticket as one season-ticket feature).
+    Who said it: Chang, Warren & Katz (2023) [3]; Jones, Mothersbaugh &
+    Beatty (2002) [7]; Jones, Reynolds, Mothersbaugh & Beatty (2007) [8];
+    JRFM 15(9), 392 [11]
+
+  w3 · weight of peer pressure on renewal = 0.4   [Partly backed]
+    The smaller of the two output weights. Peers and networks do influence
+    renewal, but that study found supportive networks RAISE renewal; the
+    negative sign (pressure to leave) is our own definition.
+    Who said it: Katz, Heere & Melton (2020) [4]
+
+  w4 · weight of turnover (churn) on renewal = 0.6   [Backed by research]
+    The larger output weight, because churn has the strongest support:
+    satisfaction predicts renewal intention, and season-ticket churn often
+    exceeds 20% and relates to attendance and tenure.
+    Who said it: McDonald, Karg & Vocino (2013) [1]; Won & Lee (2022) [2];
+    Karg, Tamaddoni, McDonald & Ewing (2021) [5]; McDonald (2010) [6]
+
+  η · adaptation rate = 0.5   [Modelling choice]
+    How fast the renewal rate moves toward its target each step. The update
+    rule comes from the Week 5 ABMS slides; the value 0.5 is a modelling
+    choice, not from a paper.
+    Who said it: No paper (modelling choice)
+
+  Δt · time step = 1   [Modelling choice]
+    Simulation time step. Modelling choice.
+    Who said it: No paper (modelling choice)
+
+  O(0) · starting renewal rate = 0.5   [Modelling choice]
+    Neutral starting point (0.5). Modelling choice; the final value does not
+    depend on it once the rate has settled.
+    Who said it: No paper (modelling choice)
+
+  Time steps = 20   [Modelling choice]
+    Enough steps for the rate to settle. Modelling choice.
+    Who said it: No paper (modelling choice)
+
+Evidence for each arrow:
+
+  X1 Seat quality → h1 Satisfaction  (+, Moderate)
+    McDonald, Karg & Vocino (2013) [1]; Chang, Warren & Katz (2023) [3]
+  X2 Team performance → h1 Satisfaction  (+ (weaker), Strong for direction)
+    McDonald, Karg & Vocino (2013) [1]
+  X3 Price → h1 Satisfaction  (−, Moderate)
+    Chang, Warren & Katz (2023) [3]; JRFM 15(9), 392 [11]
+  X3 Price → h2 Switching cost  (−, Definition-based)
+    Jones, Mothersbaugh & Beatty (2002) [7]; Jones, Reynolds, Mothersbaugh &
+    Beatty (2007) [8]
+  X4 Package benefit → h2 Switching cost  (+, Good)
+    Chang, Warren & Katz (2023) [3]; Jones, Mothersbaugh & Beatty (2002)
+    [7]; Jones, Reynolds, Mothersbaugh & Beatty (2007) [8]
+  X5 Stadium access → h2 Switching cost  (+, Weak)
+    JRFM 15(9), 392 [11]
+  h1 Satisfaction → h4 Turnover  (−, Strong)
+    McDonald, Karg & Vocino (2013) [1]; Won & Lee (2022) [2]
+  h2 Switching cost → h4 Turnover  (−, Good)
+    Jones, Mothersbaugh & Beatty (2002) [7]; Blut, Beatty, Evanschitzky &
+    Brock (2014) [9]; Marketing Letters article [10]
+  h1, h2 → h3 Peer pressure  (− (both), Definition-based)
+    No paper (modelling choice)
+  h3 Peer pressure → O Renewal rate  (−, Relevance only)
+    Katz, Heere & Melton (2020) [4]
+  h4 Turnover → O Renewal rate  (−, Strong)
+    Karg, Tamaddoni, McDonald & Ewing (2021) [5]; McDonald (2010) [6]
+
+"Definition-based" means the sign comes from how we defined the variable,
+not from a paper.
+
+References (check each link before citing):
+
+  [1] McDonald, Karg & Vocino (2013). Measuring season ticket holder
+      satisfaction: Rationale, scale development and longitudinal
+      validation. Sport Management Review, 16, 41-53.
+      https://www.sciencedirect.com/science/article/abs/pii/S1441352312000721
+  [2] Won & Lee (2022). What influences season ticket holders' satisfaction
+      and renewal intention? The role of season ticket service quality.
+      Managing Sport and Leisure.
+      https://www.tandfonline.com/doi/abs/10.1080/23750472.2022.2072372
+  [3] Chang, Warren & Katz (2023). Determinants of subscription renewal
+      behavior in sport spectatorship services: A CHAID decision tree
+      modeling approach. Sport Marketing Quarterly, 32(2).
+      https://doi.org/10.32731/SMQ.322.062023.03
+  [4] Katz, Heere & Melton (2020). Predicting fan behavior through
+      egocentric network analysis: Examining season-ticket holder renewal.
+      Journal of Sport Management, 34(3), 217-228.
+      https://journals.humankinetics.com/view/journals/jsm/34/3/article-p217.xml
+  [5] Karg, Tamaddoni, McDonald & Ewing (2021). Predicting season ticket
+      holder retention using rich behavioral data. Journal of Sport
+      Management, 35(5), 426-439.
+      https://journals.humankinetics.com/view/journals/jsm/35/5/article-p426.xml
+  [6] McDonald (2010). The factors influencing churn rates among season
+      ticket holders: An empirical analysis. Journal of Sport Management,
+      24(6), 676-701.
+      https://doi.org/10.1123/jsm.24.6.676
+  [7] Jones, Mothersbaugh & Beatty (2002). Why customers stay: Measuring the
+      underlying dimensions of services switching costs. Journal of Business
+      Research, 55(6), 441-450.
+      https://doi.org/10.1016/S0148-2963(00)00168-5
+  [8] Jones, Reynolds, Mothersbaugh & Beatty (2007). The positive and
+      negative effects of switching costs on relational outcomes. Journal of
+      Service Research, 9(4).
+      https://journals.sagepub.com/doi/10.1177/1094670507299382
+  [9] Blut, Beatty, Evanschitzky & Brock (2014). The impact of service
+      characteristics on the switching costs-customer loyalty link. Journal
+      of Retailing.
+      https://www.sciencedirect.com/science/article/abs/pii/S0022435914000281
+  [10] Strengthening the satisfaction loyalty link: the role of relational
+      switching costs. Marketing Letters. (Authors not listed in the Excel
+      file - check before citing.)
+      https://link.springer.com/article/10.1007/s11002-021-09590-8
+  [11] Season ticketing as a risk management tool in professional team
+      sports: A pricing analysis of German soccer and basketball. Journal of
+      Risk and Financial Management, 15(9), 392. (Authors not listed in the
+      Excel file - check before citing.)
+      https://www.mdpi.com/1911-8074/15/9/392
 
 PARAMETER DEFAULTS
 ------------------
